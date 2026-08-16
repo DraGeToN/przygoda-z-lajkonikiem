@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en-us">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <title>Unity WebGL Player | Adventure with Lajkonik</title>
+    <link rel="shortcut icon" href="TemplateData/favicon.ico">
+    <link rel="stylesheet" href="TemplateData/style.css">
+  </head>
+  <body>
+    <div id="unity-container" class="unity-desktop">
+      <canvas id="unity-canvas" width=960 height=600 tabindex="-1"></canvas>
+      <div id="unity-loading-bar">
+        <div id="unity-logo"></div>
+        <div id="unity-progress-bar-empty">
+          <div id="unity-progress-bar-full"></div>
+        </div>
+      </div>
+      <div id="unity-warning"> </div>
+      <div id="unity-footer">
+        <div id="unity-webgl-logo"></div>
+        <div id="unity-fullscreen-button" title="Pełny ekran"></div>
+        <div id="unity-mute-button" title="Wycisz dźwięk">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="#d4af37"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+        </div>
+        <div id="unity-build-title">Adventure with Lajkonik</div>
+      </div>
+    </div>
+    <script>
+
+      var container = document.querySelector("#unity-container");
+      var canvas = document.querySelector("#unity-canvas");
+      var loadingBar = document.querySelector("#unity-loading-bar");
+      var progressBarFull = document.querySelector("#unity-progress-bar-full");
+      var fullscreenButton = document.querySelector("#unity-fullscreen-button");
+      var muteButton = document.querySelector("#unity-mute-button");
+      var warningBanner = document.querySelector("#unity-warning");
+
+      var allAudioContexts = [];
+      var isAudioMuted = false;
+
+      // Native ES6 AudioContext extension compatible with Chrome, Firefox, Edge, Safari
+      var NativeAudioContext = window.AudioContext || window.webkitAudioContext;
+      if (NativeAudioContext) {
+        class CustomAudioContext extends NativeAudioContext {
+          constructor(...args) {
+            super(...args);
+            allAudioContexts.push(this);
+            if (isAudioMuted) {
+              try { this.suspend(); } catch(e) {}
+            }
+          }
+          resume() {
+            if (isAudioMuted) {
+              return Promise.resolve();
+            }
+            return super.resume();
+          }
+        }
+        window.AudioContext = CustomAudioContext;
+        if (window.webkitAudioContext) {
+          window.webkitAudioContext = CustomAudioContext;
+        }
+      }
+
+      function updateMuteButtonIcon() {
+        if (!muteButton) return;
+        if (isAudioMuted) {
+          muteButton.title = "Włącz dźwięk";
+          muteButton.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="#ff4d4d"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>';
+        } else {
+          muteButton.title = "Wycisz dźwięk";
+          muteButton.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="#d4af37"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>';
+        }
+      }
+
+      function toggleAudio() {
+        isAudioMuted = !isAudioMuted;
+
+        allAudioContexts.forEach(function(ctx) {
+          try {
+            if (isAudioMuted) {
+              ctx.suspend();
+            } else {
+              if (NativeAudioContext && NativeAudioContext.prototype.resume) {
+                NativeAudioContext.prototype.resume.call(ctx);
+              } else {
+                ctx.resume();
+              }
+            }
+          } catch(e) {}
+        });
+
+        updateMuteButtonIcon();
+
+        // Inform parent website if embedded in iframe
+        if (window.parent && window.parent !== window) {
+          try {
+            window.parent.postMessage({ type: 'AUDIO_STATE_CHANGED', isMuted: isAudioMuted }, '*');
+          } catch(e) {}
+        }
+      }
+
+      if (muteButton) {
+        muteButton.onclick = toggleAudio;
+      }
+
+      // Automatic AudioContext recovery on system sleep, wakeup, tab switch, and focus
+      function recoverAudioContext() {
+        if (isAudioMuted) return;
+        allAudioContexts.forEach(function(ctx) {
+          try {
+            if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+              if (NativeAudioContext && NativeAudioContext.prototype.resume) {
+                NativeAudioContext.prototype.resume.call(ctx);
+              } else {
+                ctx.resume();
+              }
+            }
+          } catch(e) {}
+        });
+      }
+
+      // Listen to wake-up, tab visibility change, focus, and user interaction
+      document.addEventListener('visibilitychange', function() {
+        if (!document.hidden) recoverAudioContext();
+      });
+      window.addEventListener('focus', recoverAudioContext);
+      window.addEventListener('pageshow', recoverAudioContext);
+      window.addEventListener('online', recoverAudioContext);
+
+      window.addEventListener('click', recoverAudioContext, { passive: true });
+      window.addEventListener('touchstart', recoverAudioContext, { passive: true });
+      window.addEventListener('keydown', recoverAudioContext, { passive: true });
+
+      // Listen for commands from parent window (WordPress site)
+      window.addEventListener('message', function(event) {
+        if (!event.data) return;
+        if (event.data === 'toggleAudio' || event.data.type === 'TOGGLE_AUDIO' || event.data === 'mute' || event.data === 'unmute') {
+          toggleAudio();
+        }
+      });
+
+      function unityShowBanner(msg, type) {
+        function updateBannerVisibility() {
+          warningBanner.style.display = warningBanner.children.length ? 'block' : 'none';
+        }
+        var div = document.createElement('div');
+        div.innerHTML = msg;
+        warningBanner.appendChild(div);
+        if (type == 'error') div.style = 'background: red; padding: 10px;';
+        else {
+          if (type == 'warning') div.style = 'background: yellow; padding: 10px;';
+          setTimeout(function() {
+            warningBanner.removeChild(div);
+            updateBannerVisibility();
+          }, 5000);
+        }
+        updateBannerVisibility();
+      }
+
+      var buildUrl = "Build";
+      var loaderUrl = buildUrl + "/Lajkonik_Fixed_WebGL_v1.loader.js";
+
+      if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+        var meta = document.createElement('meta');
+        meta.name = 'viewport';
+        meta.content = 'width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes';
+        document.getElementsByTagName('head')[0].appendChild(meta);
+        container.className = "unity-mobile";
+        canvas.className = "unity-mobile";
+      } else {
+        canvas.style.width = "960px";
+        canvas.style.height = "600px";
+      }
+
+      loadingBar.style.display = "block";
+
+      // Parallel chunk loader function with progress tracking
+      function fetchChunk(url, onChunkProgress) {
+        return fetch(url).then(response => {
+          if (!response.ok) throw new Error("HTTP error " + response.status + " fetching " + url);
+          var reader = response.body.getReader();
+          var contentLength = +response.headers.get('Content-Length') || 19000000;
+          var received = 0;
+          var chunks = [];
+          return new Promise((resolve, reject) => {
+            function pump() {
+              reader.read().then(({done, value}) => {
+                if (done) {
+                  var fullChunk = new Uint8Array(received);
+                  var offset = 0;
+                  for (var c of chunks) {
+                    fullChunk.set(c, offset);
+                    offset += c.length;
+                  }
+                  resolve(fullChunk);
+                  return;
+                }
+                chunks.push(value);
+                received += value.length;
+                if (onChunkProgress) onChunkProgress(received, contentLength);
+                pump();
+              }).catch(reject);
+            }
+            pump();
+          });
+        });
+      }
+
+      var dataParts = [
+        buildUrl + "/Lajkonik_Fixed_WebGL_v1.data.part1",
+        buildUrl + "/Lajkonik_Fixed_WebGL_v1.data.part2",
+        buildUrl + "/Lajkonik_Fixed_WebGL_v1.data.part3",
+        buildUrl + "/Lajkonik_Fixed_WebGL_v1.data.part4",
+        buildUrl + "/Lajkonik_Fixed_WebGL_v1.data.part5",
+        buildUrl + "/Lajkonik_Fixed_WebGL_v1.data.part6"
+      ];
+
+      var wasmParts = [
+        buildUrl + "/Lajkonik_Fixed_WebGL_v1.wasm.part1",
+        buildUrl + "/Lajkonik_Fixed_WebGL_v1.wasm.part2"
+      ];
+
+      var allParts = dataParts.concat(wasmParts);
+      var chunkProgress = new Array(allParts.length).fill(0);
+
+      function updateOverallProgress() {
+        var totalLoaded = chunkProgress.reduce((a, b) => a + b, 0);
+        var approxTotal = 141000000;
+        var fraction = Math.min(0.9, totalLoaded / approxTotal);
+        progressBarFull.style.width = (fraction * 100) + "%";
+      }
+
+      var dataPromises = dataParts.map((url, i) => fetchChunk(url, (l) => {
+        chunkProgress[i] = l;
+        updateOverallProgress();
+      }));
+
+      var wasmPromises = wasmParts.map((url, i) => fetchChunk(url, (l) => {
+        chunkProgress[dataParts.length + i] = l;
+        updateOverallProgress();
+      }));
+
+      Promise.all([Promise.all(dataPromises), Promise.all(wasmPromises)]).then(([dataChunks, wasmChunks]) => {
+        progressBarFull.style.width = "95%";
+        var dataBlob = new Blob(dataChunks, { type: "application/octet-stream" });
+        var wasmBlob = new Blob(wasmChunks, { type: "application/wasm" });
+
+        var dataUrl = URL.createObjectURL(dataBlob);
+        var wasmUrl = URL.createObjectURL(wasmBlob);
+
+        var config = {
+          dataUrl: dataUrl,
+          frameworkUrl: buildUrl + "/Lajkonik_Fixed_WebGL_v1.framework.js",
+          codeUrl: wasmUrl,
+          streamingAssetsUrl: "StreamingAssets",
+          companyName: "INET Jakub Mikrut",
+          productName: "Adventure with Lajkonik",
+          productVersion: "2.2",
+          showBanner: unityShowBanner,
+          devicePixelRatio: 1,
+          matchWebGLToCanvasSize: false,
+        };
+
+        var script = document.createElement("script");
+        script.src = loaderUrl;
+        script.onload = () => {
+          createUnityInstance(canvas, config, (progress) => {
+            progressBarFull.style.width = (95 + 5 * progress) + "%";
+          }).then((unityInstance) => {
+            loadingBar.style.display = "none";
+            fullscreenButton.onclick = () => {
+              unityInstance.SetFullscreen(1);
+            };
+          }).catch((message) => {
+            alert(message);
+          });
+        };
+        document.body.appendChild(script);
+
+      }).catch(err => {
+        console.error("Błąd pobierania gry:", err);
+        alert("Błąd pobierania zasobów gry. Sprawdź połączenie z internetem.");
+      });
+
+    </script>
+  </body>
+</html>
